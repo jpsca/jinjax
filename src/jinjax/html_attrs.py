@@ -1,13 +1,26 @@
+import re
 import typing as t
 from collections import UserString
 from functools import cached_property
 
 from markupsafe import Markup
 
+from .exceptions import InvalidArgument
+
 
 CLASS_KEY = "class"
 CLASS_ALT_KEY = "classes"
 CLASS_KEYS = (CLASS_KEY, CLASS_ALT_KEY)
+
+# Characters not allowed in attribute names by the HTML spec: controls,
+# whitespace, quotes, `>`, `/`, and `=`. Any of them could be used to inject
+# other attributes or tags.
+RX_INVALID_NAME = re.compile(r"""[\x00-\x20\x7f-\x9f"'>/=]""")
+
+
+def validate_name(name: str) -> None:
+    if not name or RX_INVALID_NAME.search(name):
+        raise InvalidArgument(f"Invalid HTML attribute name: {name!r}")
 
 
 def quote(text: str) -> str:
@@ -332,6 +345,9 @@ class HTMLAttrs:
         are sorted by name and rendered like this:
         `<sorted attributes> + <sorted properties>`.
 
+        Raises `InvalidArgument` if a name is empty or contains whitespace,
+        control characters, quotes, `>`, `/`, or `=`.
+
         Example:
 
             ```python
@@ -356,6 +372,9 @@ class HTMLAttrs:
 
         attributes = dict(sorted(attributes.items()))
         properties = sorted((self.__properties))
+
+        for name in (*attributes, *properties):
+            validate_name(name)
 
         html_attrs = [
             f"{name}={quote(str(value))}"

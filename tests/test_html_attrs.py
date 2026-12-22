@@ -1,5 +1,6 @@
 import pytest
 
+from jinjax.exceptions import InvalidArgument
 from jinjax.html_attrs import HTMLAttrs
 
 
@@ -291,3 +292,36 @@ def test_additional_attributes_lazily_evaluated_has_string_methods():
 
     assert attrs["some_object"].upper() == "TEST"
     assert attrs["some_object"].title() == "Test"
+
+
+@pytest.mark.parametrize("value", ["z", True])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "x onmouseover=alert(1) y",
+        "x\tonclick",
+        "x\nonclick",
+        "x\x00",
+        "x><script>",
+        "x/onclick",
+        "x=y",
+        'x"',
+        "x'",
+    ],
+)
+def test_render_rejects_invalid_names(name, value):
+    with pytest.raises(InvalidArgument):
+        HTMLAttrs({name: value}).render()
+
+    with pytest.raises(InvalidArgument):
+        HTMLAttrs({}).render(**{name: value})
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["data-id", "@click.prevent", ":class", "x-on:click.away", "#slot", "[prop]", "(ev)"],
+)
+def test_render_allows_framework_names(name):
+    assert HTMLAttrs({name: "z"}).render() == f'{name}="z"'
+    assert HTMLAttrs({name: True}).render() == name
