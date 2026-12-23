@@ -37,6 +37,9 @@ re_attr = r"""
 """
 RX_ATTR = re.compile(re_attr, re.VERBOSE | re.DOTALL)
 
+# A quoted string, with backslash escapes
+re_string = r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
+
 
 class JinjaX(Extension):
     _name: str | None = None
@@ -48,33 +51,70 @@ class JinjaX(Extension):
         name: t.Optional[str] = None,
         filename: t.Optional[str] = None,
     ) -> str:
-        self.__raw_blocks = {}
+        # Local, because this extension is shared by every thread
+        hidden: dict[str, str] = {}
         self._name = name
         self._filename = filename
-        source = self.replace_raw_blocks(source)
+        source = self.replace_raw_blocks(source, hidden)
+        source = self.replace_comments(source, hidden)
         source = self.process_tags(source)
-        source = self.restore_raw_blocks(source)
-        self.__raw_blocks = {}
+        source = self.restore_blocks(source, hidden)
         return source
 
-    def replace_raw_blocks(self, source: str) -> str:
+    def replace_raw_blocks(self, source: str, hidden: dict[str, str]) -> str:
         while True:
             match = RX_RAW.search(source)
             if not match:
                 break
             start, end = match.span(0)
-            repl = self._replace_raw_block(match)
+            repl = self._replace_raw_block(match, hidden)
             source = f"{source[:start]}{repl}{source[end:]}"
 
         return source
 
-    def _replace_raw_block(self, match: re.Match) -> str:
+    def _replace_raw_block(self, match: re.Match, hidden: dict[str, str]) -> str:
         uid = f"--RAW-{uuid4().hex}--"
-        self.__raw_blocks[uid] = do_forceescape(match.group(0))
+        hidden[uid] = do_forceescape(match.group(0))
         return uid
 
-    def restore_raw_blocks(self, source: str) -> str:
-        for uid, code in self.__raw_blocks.items():
+    def replace_comments(self, source: str, hidden: dict[str, str]) -> str:
+        """Hide the Jinja comments, so the tags inside them are not processed.
+
+        A comment opener inside a string, an expression, a statement, or the
+        opening tag of a component does not start a comment, so those are
+        matched too, and left as they are.
+        """
+        env = self.environment
+        var_start = re.escape(env.variable_start_string)
+        var_end = re.escape(env.variable_end_string)
+        block_start = re.escape(env.block_start_string)
+        block_end = re.escape(env.block_end_string)
+        comment_start = re.escape(env.comment_start_string)
+        comment_end = re.escape(env.comment_end_string)
+
+        # Atomic groups, so an unclosed tag with many of these inside fails fast
+        expr = rf"(?>{var_start}(?:{re_string}|[^\"'])*?{var_end})"
+        statement = rf"(?>{block_start}(?:{re_string}|[^\"'])*?{block_end})"
+        comment = rf"(?>{comment_start}.*?{comment_end})"
+        tag = (
+            rf"<{re_tag_name}(?=[\s/>])"
+            rf"(?:{re_string}|{expr}|{comment}"
+            rf"|(?!{var_start}|{comment_start})[^\"'>])*>"
+        )
+        rx = re.compile(f"(?P<comment>{comment})|{expr}|{statement}|{tag}", re.DOTALL)
+
+        def replace(match: re.Match) -> str:
+            if not match.group("comment"):
+                return match.group(0)
+            uid = f"--COMMENT-{uuid4().hex}--"
+            hidden[uid] = match.group(0)
+            return uid
+
+        return rx.sub(replace, source)
+
+    def restore_blocks(self, source: str, hidden: dict[str, str]) -> str:
+        # In reverse order, because a comment can contain a raw block
+        for uid, code in reversed(hidden.items()):
             source = source.replace(uid, code)
         return source
 
