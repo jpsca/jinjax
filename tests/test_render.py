@@ -915,3 +915,34 @@ def test_subfolder_with_windows_path_separator(
     html = catalog.render("ui.forms.Button", _content="x")
     assert html == Markup("<button>x</button>")
     assert catalog.collected_css == ["ui/forms/Button.css"]
+
+
+@pytest.mark.parametrize("autoescape", [True, False])
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("{# <Card> #}ok", "ok"),
+        ("<Card>{# </Card> #}y</Card>", "<div>y</div>"),
+        ("{# {% raw %}<Card>{% endraw %} #}ok", "ok"),
+        # These do not start a comment
+        ('{{ "{#" }}<Card>y</Card>{# end #}', "{#<div>y</div>"),
+        ('{% set x = "{#" %}<Card>y</Card>{# end #}', "<div>y</div>"),
+        ('<Card title="{#">y</Card>{# end #}', "<div>{#y</div>"),
+    ],
+)
+def test_tags_inside_comments(catalog, folder, autoescape, source, expected):
+    catalog.jinja_env.autoescape = autoescape
+
+    (folder / "Card.jinja").write_text(
+        """{#def title="" #}<div>{{ title }}{{ content }}</div>"""
+    )
+    (folder / "Page.jinja").write_text(source)
+
+    assert catalog.render("Page") == expected
+
+
+def test_unclosed_tag_with_many_expressions_fails_fast(catalog, folder):
+    (folder / "Page.jinja").write_text("<Card " + "a={{ x }} {# y #} " * 500)
+
+    with pytest.raises(TemplateSyntaxError):
+        catalog.render("Page")
