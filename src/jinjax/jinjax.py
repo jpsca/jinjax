@@ -40,6 +40,31 @@ RX_ATTR = re.compile(re_attr, re.VERBOSE | re.DOTALL)
 # A quoted string, with backslash escapes
 re_string = r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
 
+# Atomic groups, so an unclosed tag with many of these inside fails fast
+re_expr = rf"(?>\{{\{{(?:{re_string}|[^\"'])*?\}}\}})"
+re_statement = rf"(?>\{{%(?:{re_string}|[^\"'])*?%\}})"
+re_comment = r"(?>\{\#.*?\#\})"
+re_opening_tag = (
+    rf"<{re_tag_name}(?=[\s/>]|\{{\#)"
+    rf"(?:{re_string}|{re_expr}|{re_comment}|(?!\{{\{{|\{{\#)[^\"'>])*>"
+)
+RX_COMMENT = re.compile(
+    rf"(?P<comment>{re_comment})|{re_expr}|{re_statement}|(?P<tag>{re_opening_tag})",
+    re.DOTALL,
+)
+RX_TAG_COMMENT = re.compile(
+    rf"(?P<comment>{re_comment})|{re_string}|{re_expr}", re.DOTALL
+)
+
+# The placeholder of a hidden block. It ends with the number of newlines hidden.
+RX_HIDDEN = re.compile(r"--(?:RAW|COMMENT)-[0-9a-f]{32}-(?P<newlines>[0-9]+)--")
+
+
+def count_newlines(source: str) -> int:
+    """Count the newlines in the source, including those in the hidden blocks."""
+    hidden = sum(int(m.group("newlines")) for m in RX_HIDDEN.finditer(source))
+    return source.count("\n") + hidden
+
 
 class JinjaX(Extension):
     _name: str | None = None
@@ -73,44 +98,34 @@ class JinjaX(Extension):
         return source
 
     def _replace_raw_block(self, match: re.Match, hidden: dict[str, str]) -> str:
-        uid = f"--RAW-{uuid4().hex}--"
+        newlines = count_newlines(match.group(0))
+        uid = f"--RAW-{uuid4().hex}-{newlines}--"
         hidden[uid] = do_forceescape(match.group(0))
         return uid
 
     def replace_comments(self, source: str, hidden: dict[str, str]) -> str:
         """Hide the Jinja comments, so the tags inside them are not processed.
 
-        A comment opener inside a string, an expression, a statement, or the
-        opening tag of a component does not start a comment, so those are
-        matched too, and left as they are.
-        """
-        env = self.environment
-        var_start = re.escape(env.variable_start_string)
-        var_end = re.escape(env.variable_end_string)
-        block_start = re.escape(env.block_start_string)
-        block_end = re.escape(env.block_end_string)
-        comment_start = re.escape(env.comment_start_string)
-        comment_end = re.escape(env.comment_end_string)
+        A comment opener inside a string, an expression, or a statement does not
+        start a comment, so those are matched too, and left as they are.
 
-        # Atomic groups, so an unclosed tag with many of these inside fails fast
-        expr = rf"(?>{var_start}(?:{re_string}|[^\"'])*?{var_end})"
-        statement = rf"(?>{block_start}(?:{re_string}|[^\"'])*?{block_end})"
-        comment = rf"(?>{comment_start}.*?{comment_end})"
-        tag = (
-            rf"<{re_tag_name}(?=[\s/>])"
-            rf"(?:{re_string}|{expr}|{comment}"
-            rf"|(?!{var_start}|{comment_start})[^\"'>])*>"
-        )
-        rx = re.compile(f"(?P<comment>{comment})|{expr}|{statement}|{tag}", re.DOTALL)
+        The comments between the attributes of a component are removed instead,
+        because the opening tag is not kept in the final source.
+        """
+        def remove(match: re.Match) -> str:
+            return " " if match.group("comment") else match.group(0)
 
         def replace(match: re.Match) -> str:
+            if match.group("tag"):
+                return RX_TAG_COMMENT.sub(remove, match.group(0))
             if not match.group("comment"):
                 return match.group(0)
-            uid = f"--COMMENT-{uuid4().hex}--"
+            newlines = count_newlines(match.group(0))
+            uid = f"--COMMENT-{uuid4().hex}-{newlines}--"
             hidden[uid] = match.group(0)
             return uid
 
-        return rx.sub(replace, source)
+        return RX_COMMENT.sub(replace, source)
 
     def restore_blocks(self, source: str, hidden: dict[str, str]) -> str:
         # In reverse order, because a comment can contain a raw block
@@ -128,14 +143,13 @@ class JinjaX(Extension):
 
     def replace_tag(self, source: str, match: re.Match) -> str:
         start, curr = match.span(0)
-        lineno = source[:start].count("\n") + 1
 
         tag = match.group("tag")
         attrs, end = self._parse_opening_tag(source, start=curr - 1)
         if end == -1:
             raise TemplateSyntaxError(
                 message=f"Syntax error `{tag}`",
-                lineno=lineno,
+                lineno=count_newlines(source[:start]) + 1,
                 name=self._name,
                 filename=self._filename
             )
@@ -149,7 +163,7 @@ class JinjaX(Extension):
             if index == -1:
                 raise TemplateSyntaxError(
                     message=f"Unclosed component {tag}",
-                    lineno=lineno,
+                    lineno=count_newlines(source[:start]) + 1,
                     name=self._name,
                     filename=self._filename
                 )

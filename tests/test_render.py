@@ -941,6 +941,54 @@ def test_tags_inside_comments(catalog, folder, autoescape, source, expected):
     assert catalog.render("Page") == expected
 
 
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ('<Card {# title="x" #}>y</Card>', "<div>y</div>"),
+        ("<Card {# don't #}>y</Card>", "<div>y</div>"),
+        ("<Card {# <Card> #}>y</Card>", "<div>y</div>"),
+        ("<Card{# a #}>y</Card>", "<div>y</div>"),
+        ('<Card {# a\n #} title="x" {# b #} />', "<div>x</div>"),
+        # These are not comments
+        ('<Card title="{# x #}" />', "<div>{# x #}</div>"),
+        ('<Card title={{ "{# x #}" }} />', "<div>{# x #}</div>"),
+    ],
+)
+def test_comments_inside_opening_tag(catalog, folder, source, expected):
+    (folder / "Card.jinja").write_text(
+        """{#def title="" #}<div>{{ title }}{{ content }}</div>"""
+    )
+    (folder / "Page.jinja").write_text(source)
+
+    assert catalog.render("Page") == expected
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        "{#def\n  a=1,\n  b=2,\n#}",
+        "{% raw %}\n\n\n{% endraw %}",
+        "{# {% raw %}\n\n{% endraw %}\n#}",
+    ],
+)
+def test_error_line_number_after_multiline_block(catalog, folder, block):
+    (folder / "Page.jinja").write_text(f"{block}\n<p>\n<Card>\n")
+
+    with pytest.raises(TemplateSyntaxError) as excinfo:
+        catalog.render("Page")
+
+    assert excinfo.value.lineno == 6
+
+
+def test_multiline_raw_block_inside_attribute(catalog, folder):
+    (folder / "Card.jinja").write_text("{#def title #}<div>{{ title }}</div>")
+    (folder / "Page.jinja").write_text(
+        '<Card title="{% raw %}a\nb{% endraw %}" />'
+    )
+
+    assert "a\nb" in catalog.render("Page")
+
+
 def test_unclosed_tag_with_many_expressions_fails_fast(catalog, folder):
     (folder / "Page.jinja").write_text("<Card " + "a={{ x }} {# y #} " * 500)
 
