@@ -316,7 +316,7 @@ wheels = [
 
 [[package]]
 name = "jinjax"
-version = "0.69"
+version = "0.70"
 source = { editable = "." }
 dependencies = [
     { name = "jinja2" },
