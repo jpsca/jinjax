@@ -113,7 +113,9 @@ class JinjaX(Extension):
         because the opening tag is not kept in the final source.
         """
         def remove(match: re.Match) -> str:
-            return " " if match.group("comment") else match.group(0)
+            if not match.group("comment"):
+                return match.group(0)
+            return " " + "\n" * count_newlines(match.group(0))
 
         def replace(match: re.Match) -> str:
             if match.group("tag"):
@@ -154,6 +156,7 @@ class JinjaX(Extension):
                 filename=self._filename
             )
 
+        newlines = source[start:end].count("\n")
         inline = source[end - 2:end] == "/>"
         if inline:
             content = ""
@@ -171,7 +174,7 @@ class JinjaX(Extension):
             end = index + len(close_tag)
 
         attrs_list = self._parse_attrs(attrs)
-        repl = self._build_call(tag, attrs_list, content)
+        repl = self._build_call(tag, attrs_list, content, newlines)
 
         return f"{source[:start]}{repl}{source[end:]}"
 
@@ -239,6 +242,7 @@ class JinjaX(Extension):
         tag: str,
         attrs_list: list[tuple[str, str]],
         content: str = "",
+        newlines: int = 0,
     ) -> str:
         logger.debug(f"{tag} {attrs_list} {'inline' if not content else ''}")
         attrs = []
@@ -268,6 +272,9 @@ class JinjaX(Extension):
         str_attrs = "**{" + ", ".join([a.replace("=", ":", 1) for a in attrs]) + "}"
         if str_attrs:
             str_attrs = f", {str_attrs}"
+        # Use as many lines as the opening tag, so the line numbers in the errors
+        # after it are right
+        str_attrs += "\n" * newlines
 
         if not content:
             call = INLINE_CALL.replace("[TAG]", tag).replace("[ATTRS]", str_attrs)

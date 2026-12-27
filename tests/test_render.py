@@ -980,6 +980,37 @@ def test_error_line_number_after_multiline_block(catalog, folder, block):
     assert excinfo.value.lineno == 6
 
 
+@pytest.mark.parametrize(
+    "tag",
+    [
+        '<Card\n  a="1"\n  b="2"\n/>',
+        '<Card\n  a="1"\n  b="2">\n</Card>',
+        '<Card\n  a="1\n  2"\n/>',
+        "<Card\n  {# a\n  b #}\n/>",
+        "<Card\n  {# {% raw %}\n{% endraw %} #}\n/>",
+        '<Card a="{% raw %}\n\n{% endraw %}"\n/>',
+        "<Card\n>\n<Card\n/></Card>",
+    ],
+)
+@pytest.mark.parametrize("error", ["<Card>", "{% wrong %}", "{{ 1 / 0 }}"])
+def test_error_line_number_after_multiline_tag(catalog, folder, tag, error):
+    (folder / "Card.jinja").write_text("<div>{{ content }}</div>")
+    page = folder / "Page.jinja"
+    page.write_text(f"{tag}\n{error}\n")
+
+    with pytest.raises((TemplateSyntaxError, ZeroDivisionError)) as excinfo:
+        catalog.render("Page")
+
+    if isinstance(excinfo.value, TemplateSyntaxError):
+        assert excinfo.value.lineno == 5
+    else:
+        lines = [
+            entry.lineno + 1 for entry in excinfo.traceback
+            if str(entry.path) == str(page)
+        ]
+        assert lines == [5]
+
+
 def test_multiline_raw_block_inside_attribute(catalog, folder):
     (folder / "Card.jinja").write_text("{#def title #}<div>{{ title }}</div>")
     (folder / "Page.jinja").write_text(

@@ -32,7 +32,10 @@ VALID_DATA = (
           bar="baz"
           lorem="ipsum"
         >content</Foo>""",
-        """{% call(_slot="") catalog.irender("Foo", __prefix=__prefix, **{"bar":"baz", "lorem":"ipsum"}) -%}content{%- endcall %}""",
+        """{% call(_slot="") catalog.irender("Foo", __prefix=__prefix, **{"bar":"baz", "lorem":"ipsum"}
+
+
+) -%}content{%- endcall %}""",
     ),
     # Line breaks, self-closing tag
     (
@@ -41,7 +44,11 @@ VALID_DATA = (
           lorem="ipsum"
           green
         />""",
-        """{{ catalog.irender("Foo", __prefix=__prefix, **{"bar":"baz", "lorem":"ipsum", "green":True}) }}""",
+        """{{ catalog.irender("Foo", __prefix=__prefix, **{"bar":"baz", "lorem":"ipsum", "green":True}
+
+
+
+) }}""",
     ),
     # Subfolder in tag name
     (
